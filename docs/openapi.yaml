@@ -1,0 +1,1177 @@
+openapi: 3.0.3
+info:
+  title: Cacapp REST API
+  version: 1.0.0
+  description: |
+    Especificación OpenAPI 3.0.3 completa para el MVP de **Cacapp**, una app social minimalista y de humor
+    donde los usuarios registran eventos de tipo `POOP` (Caca) y `SEX` (Sexo), incrementan sus contadores
+    históricos y opcionalmente publican una respuesta a una pregunta embarazosa aleatoria.
+
+    ### Convenciones generales
+    - **Base URL:** `/api/v1`
+    - **Formato:** `application/json; charset=utf-8`
+    - **Fechas:** ISO-8601 en UTC (`YYYY-MM-DDTHH:MM:SSZ`)
+    - **Paginación:** Basada en cursor por UUID (`?cursor=<post_uuid>&limit=20`, máximo `limit=50`)
+    - **Modo invitado (Auth opcional):** Los endpoints marcados con `security: [ {}, { bearerAuth: [] } ]`
+      aceptan peticiones sin token o con `Authorization: Bearer <access_token>`. Si se envía un token inválido
+      o expirado, el servidor responde `401 Unauthorized` para que el cliente ejecute el flujo de refresh.
+    - **Rate Limiting:** Aplicado en `POST /auth/register`, `POST /auth/login` y `POST /posts` (devuelve `429` con cabecera `Retry-After`).
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Entorno local de desarrollo
+  - url: https://api.cacapp.example.com/api/v1
+    description: Entorno de producción (reemplazar dominio)
+
+tags:
+  - name: Auth
+    description: Registro, login, refresco de JWT y revocación de sesión
+  - name: Prompts
+    description: Preguntas embarazosas aleatorias activas
+  - name: Posts
+    description: Feed público, creación atómica de registros, likes y borrado lógico
+  - name: Users
+    description: Perfil propio, perfiles públicos, estadísticas, historial y búsqueda exacta
+  - name: Friends
+    description: Gestión de amistades y solicitudes pendientes
+  - name: Moderation
+    description: Reporte de publicaciones y bloqueo de usuarios (Google Play / App Store)
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "JWT `access_token` de corta duración (15–30 min) enviado en la cabecera `Authorization: Bearer <token>`."
+
+  parameters:
+    CursorParam:
+      name: cursor
+      in: query
+      required: false
+      description: UUID del último post de la página anterior (`next_cursor`).
+      schema:
+        type: string
+        format: uuid
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Número de elementos por página (por defecto `20`, máximo `50`).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 20
+    PostIdParam:
+      name: postId
+      in: path
+      required: true
+      description: UUID de la publicación.
+      schema:
+        type: string
+        format: uuid
+    UserIdParam:
+      name: userId
+      in: path
+      required: true
+      description: UUID del usuario.
+      schema:
+        type: string
+        format: uuid
+    RequestIdParam:
+      name: requestId
+      in: path
+      required: true
+      description: UUID de la solicitud de amistad.
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Error de validación o JSON mal formado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Invalid request payload
+              details:
+                field: validation error description
+    Unauthorized:
+      description: Token ausente, inválido, expirado o credenciales incorrectas
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Missing or invalid Authorization header
+    Forbidden:
+      description: El usuario autenticado no tiene permisos para realizar esta acción
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: FORBIDDEN
+              message: You do not have permission to perform this action
+    NotFound:
+      description: Recurso no encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: NOT_FOUND
+              message: Resource not found
+    Conflict:
+      description: Conflicto con el estado actual (recurso duplicado o ya procesado)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: CONFLICT
+              message: Resource already exists
+    TooManyRequests:
+      description: Límite de peticiones excedido (Rate Limiting)
+      headers:
+        Retry-After:
+          description: Segundos sugeridos antes de reintentar
+          schema:
+            type: integer
+            example: 60
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: RATE_LIMITED
+              message: Too many requests. Please try again later.
+
+  schemas:
+    ActivityType:
+      type: string
+      enum: [POOP, SEX]
+
+    ProfileFriendshipStatus:
+      type: string
+      enum: [NONE, PENDING_SENT, PENDING_RECEIVED, FRIENDS]
+
+    FriendshipStatus:
+      type: string
+      enum: [PENDING, ACCEPTED, REJECTED]
+
+    FriendRequestAction:
+      type: string
+      enum: [ACCEPT, REJECT]
+
+    ReportReason:
+      type: string
+      enum: [SPAM, HATE, EXPLICIT, OTHER]
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: Invalid registration data
+            details:
+              type: object
+              additionalProperties:
+                type: string
+
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          example: Operation completed successfully
+
+    User:
+      type: object
+      required: [id, email, username, poop_count, sex_count, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 550e8400-e29b-41d4-a716-446655440000
+        email:
+          type: string
+          format: email
+          example: alice@cacapp.io
+        username:
+          type: string
+          minLength: 3
+          maxLength: 30
+          example: alice_trono
+        poop_count:
+          type: integer
+          minimum: 0
+          example: 42
+        sex_count:
+          type: integer
+          minimum: 0
+          example: 18
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-11-27T20:15:00Z"
+
+    RegisterRequest:
+      type: object
+      required: [email, password, username]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: alice@cacapp.io
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          example: SuperSecret123!
+        username:
+          type: string
+          minLength: 3
+          maxLength: 30
+          pattern: '^[a-zA-Z0-9_.-]{3,30}$'
+          example: alice_trono
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: alice@cacapp.io
+        password:
+          type: string
+          format: password
+          example: SuperSecret123!
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          example: 8f9c2a1b4e7d6c3a9f0e1d2c3b4a59687766554433221100
+
+    LogoutRequest:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+          description: Token de refresco a revocar. Si se omite, se revocan todas las sesiones activas del usuario.
+          example: 8f9c2a1b4e7d6c3a9f0e1d2c3b4a59687766554433221100
+
+    AuthResponse:
+      type: object
+      required: [access_token, refresh_token, expires_in, user]
+      properties:
+        access_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        refresh_token:
+          type: string
+          example: 8f9c2a1b4e7d6c3a9f0e1d2c3b4a59687766554433221100
+        expires_in:
+          type: integer
+          description: Tiempo de vida del `access_token` en segundos.
+          example: 900
+        user:
+          $ref: '#/components/schemas/User'
+
+    RefreshResponse:
+      type: object
+      required: [access_token, expires_in]
+      properties:
+        access_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        expires_in:
+          type: integer
+          example: 900
+
+    Prompt:
+      type: object
+      required: [id, type, text]
+      properties:
+        id:
+          type: integer
+          example: 1
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        text:
+          type: string
+          example: ¿Cuál es el pensamiento más filosófico que tuviste hoy en el trono?
+
+    PostAuthor:
+      type: object
+      required: [id, username]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 550e8400-e29b-41d4-a716-446655440000
+        username:
+          type: string
+          example: alice_trono
+
+    Post:
+      type: object
+      required: [id, user_id, type, is_public, likes_count, liked_by_me, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+        user_id:
+          type: string
+          format: uuid
+          example: 550e8400-e29b-41d4-a716-446655440000
+        author:
+          $ref: '#/components/schemas/PostAuthor'
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        prompt_id:
+          type: integer
+          nullable: true
+          example: 1
+        prompt_text:
+          type: string
+          nullable: true
+          example: ¿Cuál es el pensamiento más filosófico que tuviste hoy en el trono?
+        answer:
+          type: string
+          maxLength: 280
+          nullable: true
+          example: Que el WiFi siempre falla en los momentos más decisivos.
+        is_public:
+          type: boolean
+          example: true
+        likes_count:
+          type: integer
+          minimum: 0
+          example: 14
+        liked_by_me:
+          type: boolean
+          example: true
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-11-27T20:30:00Z"
+
+    CreatePostRequest:
+      type: object
+      required: [type, is_public]
+      properties:
+        type:
+          $ref: '#/components/schemas/ActivityType'
+        prompt_id:
+          type: integer
+          nullable: true
+          description: Obligatorio si `is_public` es `true`. Debe existir, estar activo y coincidir con `type`.
+          example: 1
+        answer:
+          type: string
+          maxLength: 280
+          nullable: true
+          description: Obligatorio y no vacío si `is_public` es `true`. Se sanitiza (elimina HTML y caracteres de control).
+          example: Que el WiFi siempre falla en los momentos más decisivos.
+        is_public:
+          type: boolean
+          example: true
+
+    CreatePostResponse:
+      type: object
+      required: [post, poop_count, sex_count]
+      properties:
+        post:
+          $ref: '#/components/schemas/Post'
+        poop_count:
+          type: integer
+          description: Nuevo contador histórico de POOP del usuario tras el incremento atómico.
+          example: 43
+        sex_count:
+          type: integer
+          description: Nuevo contador histórico de SEX del usuario.
+          example: 18
+
+    LikeResponse:
+      type: object
+      required: [likes_count, liked_by_me]
+      properties:
+        likes_count:
+          type: integer
+          minimum: 0
+          example: 15
+        liked_by_me:
+          type: boolean
+          example: true
+
+    PaginatedPostsResponse:
+      type: object
+      required: [data, next_cursor, has_more]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Post'
+        next_cursor:
+          type: string
+          format: uuid
+          nullable: true
+          example: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+        has_more:
+          type: boolean
+          example: true
+
+    UserProfileResponse:
+      type: object
+      required: [id, username, poop_count, sex_count, friendship_status]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 550e8400-e29b-41d4-a716-446655440000
+        username:
+          type: string
+          example: alice_trono
+        poop_count:
+          type: integer
+          minimum: 0
+          example: 43
+        sex_count:
+          type: integer
+          minimum: 0
+          example: 18
+        friendship_status:
+          $ref: '#/components/schemas/ProfileFriendshipStatus'
+
+    UserStatsResponse:
+      type: object
+      required: [totals, ratio, last_7_days]
+      properties:
+        totals:
+          type: object
+          required: [poop, sex]
+          properties:
+            poop:
+              type: integer
+              example: 43
+            sex:
+              type: integer
+              example: 18
+        ratio:
+          type: object
+          required: [poop_pct, sex_pct]
+          properties:
+            poop_pct:
+              type: number
+              format: double
+              example: 70.49
+            sex_pct:
+              type: number
+              format: double
+              example: 29.51
+        last_7_days:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items:
+            type: object
+            required: [date, poop, sex]
+            properties:
+              date:
+                type: string
+                format: date
+                example: "2026-11-27"
+              poop:
+                type: integer
+                example: 2
+              sex:
+                type: integer
+                example: 1
+
+    CreateFriendRequestInput:
+      type: object
+      required: [target_user_id]
+      properties:
+        target_user_id:
+          type: string
+          format: uuid
+          example: 660e8400-e29b-41d4-a716-446655440111
+
+    RespondFriendRequestInput:
+      type: object
+      required: [action]
+      properties:
+        action:
+          $ref: '#/components/schemas/FriendRequestAction'
+
+    Friendship:
+      type: object
+      required: [id, requester_id, addressee_id, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        requester_id:
+          type: string
+          format: uuid
+        addressee_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/FriendshipStatus'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    FriendSummary:
+      type: object
+      required: [id, username, poop_count, sex_count, friends_since]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+          example: bob_legend
+        poop_count:
+          type: integer
+          example: 31
+        sex_count:
+          type: integer
+          example: 12
+        friends_since:
+          type: string
+          format: date-time
+
+    FriendRequestItem:
+      type: object
+      required: [id, requester, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        requester:
+          type: object
+          required: [id, username, poop_count, sex_count]
+          properties:
+            id:
+              type: string
+              format: uuid
+            username:
+              type: string
+              example: bob_legend
+            poop_count:
+              type: integer
+              example: 31
+            sex_count:
+              type: integer
+              example: 12
+        status:
+          $ref: '#/components/schemas/FriendshipStatus'
+        created_at:
+          type: string
+          format: date-time
+
+    ReportPostRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          $ref: '#/components/schemas/ReportReason'
+
+    PostReport:
+      type: object
+      required: [id, post_id, reporter_id, reason, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        post_id:
+          type: string
+          format: uuid
+        reporter_id:
+          type: string
+          format: uuid
+        reason:
+          $ref: '#/components/schemas/ReportReason'
+        created_at:
+          type: string
+          format: date-time
+
+paths:
+  /auth/register:
+    post:
+      operationId: registerUser
+      tags: [Auth]
+      summary: Registrar un nuevo usuario
+      description: Valida unicidad de `email` y `username` (case-insensitive), hashea contraseña con Argon2id y emite sesión JWT. Protegido con Rate Limiting.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Usuario registrado correctamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/login:
+    post:
+      operationId: loginUser
+      tags: [Auth]
+      summary: Iniciar sesión con email y contraseña
+      description: Verifica credenciales y emite `access_token` + `refresh_token` persistido hasheado en BD. Protegido con Rate Limiting.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Inicio de sesión exitoso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/refresh:
+    post:
+      operationId: refreshAccessToken
+      tags: [Auth]
+      summary: Renovar access_token usando refresh_token
+      description: Valida que el `refresh_token` exista en BD, no esté revocado y no haya expirado.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Nuevo `access_token` generado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefreshResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      operationId: logoutUser
+      tags: [Auth]
+      summary: Cerrar sesión y revocar refresh_token
+      description: Marca `revoked_at = NOW()` para el `refresh_token` indicado (o todos los del usuario si el body está vacío).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      responses:
+        '200':
+          description: Sesión revocada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /prompts/random:
+    get:
+      operationId: getRandomPrompt
+      tags: [Prompts]
+      summary: Obtener una pregunta embarazosa aleatoria activa
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: type
+          in: query
+          required: true
+          description: Tipo de actividad (`POOP` o `SEX`).
+          schema:
+            $ref: '#/components/schemas/ActivityType'
+      responses:
+        '200':
+          description: Pregunta aleatoria activa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Prompt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /posts/feed:
+    get:
+      operationId: getPostsFeed
+      tags: [Posts]
+      summary: Obtener feed público de publicaciones
+      description: |
+        - **Sin token (invitado):** devuelve publicaciones públicas virales/recientes (`liked_by_me: false`).
+        - **Con token:** mezcla publicaciones de amigos con virales, excluye usuarios bloqueados e incluye `liked_by_me`.
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Lista paginada de publicaciones del feed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPostsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /posts:
+    post:
+      operationId: createPost
+      tags: [Posts]
+      summary: Registrar actividad (POOP/SEX) y opcionalmente publicar respuesta
+      description: |
+        Ejecuta una transacción SQL atómica que inserta el registro en `posts` e incrementa `users.poop_count`
+        o `users.sex_count` en `+1`. Si `is_public` es `true`, `prompt_id` y `answer` (máx. 280 caracteres, sanitizado) son obligatorios.
+        Protegido con Rate Limiting.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePostRequest'
+      responses:
+        '201':
+          description: Registro creado y contador incrementado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePostResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /posts/{postId}/like:
+    post:
+      operationId: togglePostLike
+      tags: [Posts]
+      summary: Alternar like de forma atómica en una publicación
+      description: En transacción SQL, inserta en `post_likes` y suma `+1` a `likes_count`, o elimina y resta `-1` si ya existía.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PostIdParam'
+      responses:
+        '200':
+          description: Estado actualizado del like
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LikeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /posts/{postId}:
+    delete:
+      operationId: deletePost
+      tags: [Posts]
+      summary: Borrado lógico de una publicación propia
+      description: Marca `deleted_at = NOW()`. Solo permitido al autor y no decrementa los contadores históricos.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PostIdParam'
+      responses:
+        '200':
+          description: Publicación eliminada lógicamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /posts/{postId}/report:
+    post:
+      operationId: reportPost
+      tags: [Moderation]
+      summary: Reportar una publicación pública
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PostIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportPostRequest'
+      responses:
+        '201':
+          description: Reporte registrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostReport'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /users/me:
+    get:
+      operationId: getCurrentUser
+      tags: [Users]
+      summary: Obtener perfil y contadores del usuario autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Perfil del usuario actual
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/search:
+    get:
+      operationId: searchUserByUsername
+      tags: [Users]
+      summary: Búsqueda exacta case-insensitive por username
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: username
+          in: query
+          required: true
+          description: Nombre de usuario exacto (sin distinción entre mayúsculas y minúsculas).
+          schema:
+            type: string
+            example: bob_legend
+      responses:
+        '200':
+          description: Usuario encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/{userId}/profile:
+    get:
+      operationId: getUserProfile
+      tags: [Users]
+      summary: Obtener perfil público de un usuario y estado de amistad
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+      responses:
+        '200':
+          description: Perfil público del usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/{userId}/stats:
+    get:
+      operationId: getUserStats
+      tags: [Users]
+      summary: Obtener estadísticas totales, ratio porcentual y últimos 7 días
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+      responses:
+        '200':
+          description: Estadísticas del usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserStatsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/{userId}/posts:
+    get:
+      operationId: getUserPosts
+      tags: [Users]
+      summary: Obtener historial paginado de publicaciones públicas activas de un usuario
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Publicaciones públicas paginadas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPostsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/{userId}/block:
+    post:
+      operationId: blockUser
+      tags: [Moderation]
+      summary: Bloquear a un usuario
+      description: Oculta sus publicaciones del feed y elimina cualquier amistad o solicitud existente en una transacción SQL.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+      responses:
+        '200':
+          description: Usuario bloqueado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /friends:
+    get:
+      operationId: listFriends
+      tags: [Friends]
+      summary: Listar amigos aceptados
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de amigos aceptados
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FriendSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /friends/requests:
+    get:
+      operationId: listPendingFriendRequests
+      tags: [Friends]
+      summary: Listar solicitudes de amistad pendientes recibidas
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Solicitudes entrantes pendientes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FriendRequestItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      operationId: sendFriendRequest
+      tags: [Friends]
+      summary: Enviar una solicitud de amistad
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFriendRequestInput'
+      responses:
+        '201':
+          description: Solicitud pendiente creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Friendship'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /friends/requests/{requestId}:
+    patch:
+      operationId: respondFriendRequest
+      tags: [Friends]
+      summary: Aceptar o rechazar una solicitud de amistad pendiente
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RequestIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RespondFriendRequestInput'
+      responses:
+        '200':
+          description: Solicitud actualizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Friendship'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /friends/{userId}:
+    delete:
+      operationId: removeFriend
+      tags: [Friends]
+      summary: Eliminar una amistad aceptada
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+      responses:
+        '200':
+          description: Amistad eliminada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'

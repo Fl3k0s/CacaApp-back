@@ -1,0 +1,17 @@
+INSERT INTO prompts (type, text, is_active) VALUES
+    ('POOP', '¿Cuál es el pensamiento más filosófico que tuviste hoy en el trono?', TRUE),
+    ('POOP', 'Si esta sesión tuviera título de película, ¿cómo se llamaría?', TRUE),
+    ('POOP', '¿En qué lugar más raro te ha tocado hacer esta parada técnica?', TRUE),
+    ('POOP', 'Del 1 al 10, ¿qué tan cerca estuviste de quedarte sin batería en el móvil?', TRUE),
+    ('POOP', '¿Qué canción debería sonar de fondo para describir esta experiencia?', TRUE),
+    ('POOP', '¿Estabas evitando alguna responsabilidad importante mientras hacías esto?', TRUE),
+    ('POOP', '¿Cuál fue la comida culpable de este momento histórico?', TRUE),
+    ('POOP', '¿Cuánto tiempo estuviste mirando el techo replanteándote tu vida?', TRUE),
+    ('SEX', 'Si tuvieras que reseñar esto como un restaurante en Google Maps, ¿qué pondrías?', TRUE),
+    ('SEX', '¿Qué canción sonó (o debería haber sonado) de banda sonora?', TRUE),
+    ('SEX', 'Describe el nivel de cardio con el nombre de un deporte olímpico.', TRUE),
+    ('SEX', '¿Cuál fue el momento más gracioso o torpe de la sesión?', TRUE),
+    ('SEX', '¿Un título clickbait para resumir lo que acaba de pasar?', TRUE),
+    ('SEX', 'Del 1 al 10, ¿cuánta dignidad sobrevivió intacta?', TRUE),
+    ('SEX', '¿Hubo alguna interrupción inesperada o todo salió de película?', TRUE),
+    ('SEX', 'Resume la experiencia usando solo tres palabras (sin mentir).', TRUE);

@@ -1,0 +1,169 @@
+### Cacapp REST API — Android / QA Request Collection
+### Compatible with IntelliJ IDEA / Android Studio HTTP Client & VS Code REST Client
+
+@baseUrl = http://localhost:8080/api/v1
+@accessToken = REPLACE_WITH_ACCESS_TOKEN
+@refreshToken = REPLACE_WITH_REFRESH_TOKEN
+@userId = REPLACE_WITH_USER_UUID
+@postId = REPLACE_WITH_POST_UUID
+@requestId = REPLACE_WITH_REQUEST_UUID
+
+### 1. Health Check
+GET http://localhost:8080/health
+
+### 2. OpenAPI Spec
+GET http://localhost:8080/openapi.yaml
+
+### 3. Register User A
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "alice@cacapp.io",
+  "username": "alice_trono",
+  "password": "SuperSecretPassword123!"
+}
+
+### 4. Register User B
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "bob@cacapp.io",
+  "username": "bob_legend",
+  "password": "SuperSecretPassword123!"
+}
+
+### 5. Login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "alice@cacapp.io",
+  "password": "SuperSecretPassword123!"
+}
+
+### 6. Refresh Access Token
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refresh_token": "{{refreshToken}}"
+}
+
+### 7. Get My Profile
+GET {{baseUrl}}/users/me
+Authorization: Bearer {{accessToken}}
+
+### 8. Get Random POOP Prompt
+GET {{baseUrl}}/prompts/random?type=POOP
+Authorization: Bearer {{accessToken}}
+
+### 9. Get Random SEX Prompt
+GET {{baseUrl}}/prompts/random?type=SEX
+Authorization: Bearer {{accessToken}}
+
+### 10. Create Public POOP Post (+1 poop_count atomically)
+POST {{baseUrl}}/posts
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "type": "POOP",
+  "prompt_id": 1,
+  "answer": "Descubrí que el WiFi del baño llega peor justo cuando más lo necesitas.",
+  "is_public": true
+}
+
+### 11. Create Private SEX Log (+1 sex_count atomically, no public post)
+POST {{baseUrl}}/posts
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "type": "SEX",
+  "is_public": false
+}
+
+### 12. Public Feed (Guest Mode - no token)
+GET {{baseUrl}}/posts/feed?limit=20
+
+### 13. Public Feed (Authenticated - friends + viral, excludes blocked)
+GET {{baseUrl}}/posts/feed?limit=20
+Authorization: Bearer {{accessToken}}
+
+### 14. Toggle Like on Post
+POST {{baseUrl}}/posts/{{postId}}/like
+Authorization: Bearer {{accessToken}}
+
+### 15. Soft Delete Own Post (preserves lifetime counter)
+DELETE {{baseUrl}}/posts/{{postId}}
+Authorization: Bearer {{accessToken}}
+
+### 16. Public User Profile (Optional Auth)
+GET {{baseUrl}}/users/{{userId}}/profile
+Authorization: Bearer {{accessToken}}
+
+### 17. User Stats (Totals, Ratio, Last 7 Days)
+GET {{baseUrl}}/users/{{userId}}/stats
+Authorization: Bearer {{accessToken}}
+
+### 18. User Public Posts (Cursor Paginated)
+GET {{baseUrl}}/users/{{userId}}/posts?limit=20
+Authorization: Bearer {{accessToken}}
+
+### 19. Exact Case-Insensitive Username Search
+GET {{baseUrl}}/users/search?username=BOB_LEGEND
+Authorization: Bearer {{accessToken}}
+
+### 20. Send Friend Request
+POST {{baseUrl}}/friends/requests
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "target_user_id": "{{userId}}"
+}
+
+### 21. List Pending Received Friend Requests
+GET {{baseUrl}}/friends/requests
+Authorization: Bearer {{accessToken}}
+
+### 22. Accept Friend Request
+PATCH {{baseUrl}}/friends/requests/{{requestId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "action": "ACCEPT"
+}
+
+### 23. List Accepted Friends
+GET {{baseUrl}}/friends
+Authorization: Bearer {{accessToken}}
+
+### 24. Remove Friend
+DELETE {{baseUrl}}/friends/{{userId}}
+Authorization: Bearer {{accessToken}}
+
+### 25. Report Post
+POST {{baseUrl}}/posts/{{postId}}/report
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "reason": "SPAM"
+}
+
+### 26. Block User
+POST {{baseUrl}}/users/{{userId}}/block
+Authorization: Bearer {{accessToken}}
+
+### 27. Logout (Revoke Refresh Token)
+POST {{baseUrl}}/auth/logout
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "refresh_token": "{{refreshToken}}"
+}
