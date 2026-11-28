@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := help
 
 COMPOSE := docker compose
+COMPOSE_PROD := docker compose -f docker-compose.prod.yml
 API_SERVICE := api
 DB_SERVICE := postgres
 DB_USER := cacapp
@@ -10,6 +11,7 @@ API_URL := http://localhost:8080
 .PHONY: help \
 	up up-fg start stop restart down down-v reset \
 	build-docker rebuild rebuild-api \
+	prod-up prod-down prod-logs prod-rebuild-api prod-ps \
 	ps logs logs-api logs-db health \
 	db-up db-shell db-migrate \
 	docker-clean docker-up docker-down \
@@ -59,6 +61,23 @@ rebuild-api: ## Reconstruye y reinicia solo el contenedor de la API (sin tocar l
 
 docker-clean: ## Elimina contenedores, volúmenes e imágenes locales de Compose
 	$(COMPOSE) down -v --rmi local
+
+##@ Docker Producción (cacaapp.flekos.es)
+
+prod-up: ## Construye y levanta el stack de producción (docker-compose.prod.yml)
+	$(COMPOSE_PROD) up -d --build
+
+prod-down: ## Detiene el stack de producción (mantiene datos de PostgreSQL)
+	$(COMPOSE_PROD) down
+
+prod-rebuild-api: ## Reconstruye y reinicia solo la API en producción
+	$(COMPOSE_PROD) up -d --build --no-deps $(API_SERVICE)
+
+prod-logs: ## Sigue los logs del stack de producción
+	$(COMPOSE_PROD) logs -f
+
+prod-ps: ## Muestra el estado de los contenedores de producción
+	$(COMPOSE_PROD) ps
 
 ##@ Docker (Logs, Estado y Salud)
 

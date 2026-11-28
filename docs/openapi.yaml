@@ -20,8 +20,8 @@ info:
 servers:
   - url: http://localhost:8080/api/v1
     description: Entorno local de desarrollo
-  - url: https://api.cacapp.example.com/api/v1
-    description: Entorno de producción (reemplazar dominio)
+  - url: https://cacaapp.flekos.es/api/v1
+    description: Entorno de producción
 
 tags:
   - name: Auth
