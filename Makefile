@@ -71,7 +71,7 @@ prod-down: ## Detiene el stack de producción (mantiene datos de PostgreSQL)
 	$(COMPOSE_PROD) down
 
 prod-rebuild-api: ## Reconstruye y reinicia solo la API en producción
-	$(COMPOSE_PROD) up -d --build --no-deps $(API_SERVICE)
+	$(COMPOSE_PROD) up -d --build --no-deps cacapp-api
 
 prod-logs: ## Sigue los logs del stack de producción
 	$(COMPOSE_PROD) logs -f
